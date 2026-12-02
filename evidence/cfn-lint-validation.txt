@@ -1,0 +1,32 @@
+﻿cfn-lint /templates/*.yaml (exit=0)
+docker : Unable to find image 'python:3.12-alpine' locally
+At line:11 char:11
++ $cfnOut = docker run --rm -v "${PWD}\templates:/templates:ro" python: ...
++           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Unable to find ...alpine' locally:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+3.12-alpine: Pulling from library/python
+881fc932939e: Pulling fs layer
+aa121b1b1cdb: Pulling fs layer
+cc36311dc778: Pulling fs layer
+113b91713f05: Pulling fs layer
+881fc932939e: Already exists
+cc36311dc778: Download complete
+aa121b1b1cdb: Download complete
+69d5cdcd015f: Download complete
+bfa9e4cb3258: Download complete
+aa121b1b1cdb: Pull complete
+113b91713f05: Download complete
+cc36311dc778: Pull complete
+113b91713f05: Pull complete
+Digest: sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+Status: Downloaded newer image for python:3.12-alpine
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system 
+package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: 
+https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to 
+suppress this warning.
+
+[notice] A new release of pip is available: 25.0.1 -> 26.3
+[notice] To update, run: pip install --upgrade pip
+
