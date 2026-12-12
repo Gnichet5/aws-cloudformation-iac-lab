@@ -23,23 +23,23 @@ See [docs/architecture.md](docs/architecture.md) for before/after Mermaid diagra
 - `cfn-lint` for static template validation
 
 ## 5. Engineering Decisions
-- **Single evolving stack (`lab-web-iac`):** Mirrors the original lab workflow using Change Set `add-web-server-v1` instead of splitting into multiple stacks artificially.
+- **Single evolving stack (`lab-web-iac`):** Mirrors the original lab workflow using Change Set `add-web-server-v1`.
 - **SSM Parameter for AMI:** Uses `/aws/service/ami-amazon-linux-latest/...` instead of hardcoding region-specific AMI IDs.
-- **Explicit `DependsOn`:** Guarantees IGW attachment before `0.0.0.0/0` route creation and routing before EC2 `UserData`.
+- **Explicit `DependsOn`:** Orders IGW attachment before route creation and waits for both the public route and subnet association before EC2 bootstrap.
 
 ## 6. Prerequisites
 - `cfn-lint` (or Docker Python container) for static validation
 - AWS CLI v2 + AWS Account (only if deploying live)
 
 ## 7. Quickstart
-See `scripts/deploy-lab.sh` for the full `create-stack` → `create-change-set` → `describe-change-set` → `execute-change-set` flow.
+See the [deployment guide](docs/deployment.md) for creation, Change Set review, Apache checks and teardown.
 
 ## 8. Implementation
 - `templates/network.yaml`: Stage 1 VPC, Subnet, IGW, Route Table.
 - `templates/web-server.yaml`: Stage 2 evolved template adding IAM Role, Instance Profile, Security Group, EC2, and Outputs.
 
 ## 9. Validation
-- Static validation via `cfn-lint` recorded in `evidence/cfn-lint-validation.txt`.
+Run `cfn-lint templates/*.yaml` for static validation. The [historical lint record](evidence/cfn-lint-validation.txt) covers the initial reconstruction. The revised Apache bootstrap serves both `/` and `/health`. See the [curl checks](docs/deployment.md#verify-apache) for a live stack.
 
 ## 10. Observed Results
 - Original lab deployed `lab-web-iac`, evolved it via `add-web-server-v1`, and exposed `VpcId`, `SubnetId`, `SecurityGroupId`, `InstanceId`, `PublicIp`, and `WebServerUrl`.
@@ -57,7 +57,9 @@ See `scripts/deploy-lab.sh` for the full `create-stack` → `create-change-set` 
 
 ## 14. Cleanup
 ```bash
-aws cloudformation delete-stack --stack-name lab-web-iac
+region="${AWS_REGION:-us-east-1}"
+aws cloudformation delete-stack --region "$region" --stack-name lab-web-iac
+aws cloudformation wait stack-delete-complete --region "$region" --stack-name lab-web-iac
 ```
 
 ## 15. Repository Structure

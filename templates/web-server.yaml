@@ -115,7 +115,9 @@ Resources:
 
   WebServerInstance:
     Type: AWS::EC2::Instance
-    DependsOn: DefaultPublicRoute
+    DependsOn:
+      - DefaultPublicRoute
+      - PublicSubnetRouteTableAssociation
     Properties:
       ImageId: !Ref LatestAmiId
       InstanceType: !Ref InstanceType
@@ -129,9 +131,11 @@ Resources:
       UserData:
         Fn::Base64: !Sub |
           #!/bin/bash
+          set -euo pipefail
           dnf install -y httpd
-          systemctl enable --now httpd
           echo "<h1>lab-web-iac (${AWS::StackName})</h1>" > /var/www/html/index.html
+          printf 'ok\n' > /var/www/html/health
+          systemctl enable --now httpd
       Tags:
         - Key: Name
           Value: lab-web-iac-ec2
