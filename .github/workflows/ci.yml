@@ -1,0 +1,142 @@
+name: AWS CloudFormation IaC CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  validate-cloudformation-and-scripts:
+    name: Validate CloudFormation Templates, Security Rules & Shell Scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install cfn-lint
+        run: python -m pip install --no-cache-dir "cfn-lint>=1.22,<2"
+
+      - name: Lint CloudFormation templates with cfn-lint
+        run: cfn-lint templates/*.yaml
+
+      - name: Validate deployment script syntax and ShellCheck
+        run: |
+          bash -n scripts/deploy-lab.sh
+          shellcheck scripts/deploy-lab.sh
+
+      - name: Run structural and security checks on templates
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          import yaml
+
+
+          class CfnSafeLoader(yaml.SafeLoader):
+              pass
+
+
+          def _cfn_tag_constructor(loader, tag_suffix, node):
+              if isinstance(node, yaml.ScalarNode):
+                  val = loader.construct_scalar(node)
+              elif isinstance(node, yaml.SequenceNode):
+                  val = loader.construct_sequence(node)
+              elif isinstance(node, yaml.MappingNode):
+                  val = loader.construct_mapping(node)
+              else:
+                  val = None
+              return {f"!{tag_suffix}": val}
+
+
+          CfnSafeLoader.add_multi_constructor("!", _cfn_tag_constructor)
+
+          AWS_KEY_PATTERN = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
+          OPEN_CIDRS = {"0.0.0.0/0", "::/0"}
+
+
+          def resolve_value(value, param_defaults):
+              if isinstance(value, dict):
+                  if "!Ref" in value and isinstance(value["!Ref"], str):
+                      return param_defaults.get(value["!Ref"], value)
+                  if "Ref" in value and isinstance(value["Ref"], str):
+                      return param_defaults.get(value["Ref"], value)
+              return value
+
+
+          def exposes_ssh(rule, param_defaults):
+              proto = str(resolve_value(rule.get("IpProtocol", ""), param_defaults)).lower()
+              if proto in ("-1", "all"):
+                  return True
+              if proto not in ("tcp", "6"):
+                  return False
+              try:
+                  from_port = int(resolve_value(rule["FromPort"], param_defaults))
+                  to_port = int(resolve_value(rule["ToPort"], param_defaults))
+              except (KeyError, TypeError, ValueError):
+                  return False
+              return from_port <= 22 <= to_port
+
+
+          templates = sorted(Path("templates").glob("*.yaml")) + sorted(Path("templates").glob("*.yml"))
+          assert templates, "No CloudFormation templates found under templates/"
+
+          errors = []
+          for tpl in templates:
+              raw = tpl.read_text(encoding="utf-8")
+              if AWS_KEY_PATTERN.search(raw):
+                  errors.append(f"{tpl}: detected hardcoded AWS access key pattern (AKIA/ASIA)")
+
+              data = yaml.load(raw, Loader=CfnSafeLoader)
+              if not isinstance(data, dict) or "AWSTemplateFormatVersion" not in data or "Resources" not in data:
+                  errors.append(f"{tpl}: missing required CloudFormation top-level keys (AWSTemplateFormatVersion/Resources)")
+                  continue
+
+              param_defaults = {
+                  name: cfg.get("Default")
+                  for name, cfg in (data.get("Parameters") or {}).items()
+                  if isinstance(cfg, dict) and "Default" in cfg
+              }
+
+              for res_name, res in (data.get("Resources") or {}).items():
+                  if not isinstance(res, dict):
+                      continue
+                  res_type = res.get("Type")
+                  props = res.get("Properties") or {}
+
+                  rules = []
+                  if res_type == "AWS::EC2::SecurityGroup":
+                      rules = props.get("SecurityGroupIngress") or []
+                  elif res_type == "AWS::EC2::SecurityGroupIngress":
+                      rules = [props]
+
+                  for rule in rules:
+                      if not isinstance(rule, dict):
+                          continue
+                      cidr4 = resolve_value(rule.get("CidrIp"), param_defaults)
+                      cidr6 = resolve_value(rule.get("CidrIpv6"), param_defaults)
+                      if (cidr4 in OPEN_CIDRS or cidr6 in OPEN_CIDRS) and exposes_ssh(rule, param_defaults):
+                          errors.append(
+                              f"{tpl}: resource '{res_name}' exposes SSH (port 22) to open CIDR ({cidr4 or cidr6})"
+                          )
+
+              print(f"OK template structural & security check: {tpl} ({len(data['Resources'])} resources)")
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}")
+              raise SystemExit(1)
+          PY
